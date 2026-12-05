@@ -57,8 +57,7 @@ def save_block(cid, chunk):
     filename = f"storage/blocks/{cid}"
     with open(filename, "wb") as file:
         file.write(chunk)
-cid = calculate_cid(b"ABCD")
-save_block(cid, b"ABCD")
+
 
 def load_block(cid):
     filename = f"storage/blocks/{cid}"
@@ -86,6 +85,9 @@ def reconstruct_from_disk(manifest_cid):
     data = b"".join(results)
     return data
 
+
+
+"""
 manifest_cid = "1d1654691be42aba716e0a853aca4a263cde34544cfe838e28db42327db0ab83"
 
 reconstructed = reconstruct_from_disk(manifest_cid)
@@ -93,7 +95,7 @@ reconstructed = reconstruct_from_disk(manifest_cid)
 print("Recovered data:", reconstructed)
 print("Match:", reconstructed == b"ABCDEFGHIJ")
 
-"""# 1. Original data
+# 1. Original data
 original = b"ABCDEFGHIJ"
 
 # 2. Split data into chunks
