@@ -1,5 +1,7 @@
 import hashlib
 import json
+import os
+from pathlib import Path
 
 def split_into_chunks(data, chunk_size):
     if chunk_size <= 0:
@@ -54,24 +56,37 @@ def reconstruct_from_manifest(manifest_bytes, blocks):
     return reconstruct_file(cids,blocks)
 
 def save_block(cid, chunk):
-    filename = f"storage/blocks/{cid}"
+    storage_dir = os.getenv("IPFS_STORAGE_DIR", "storage")
+    directory = Path(storage_dir)/ "blocks"
+    directory.mkdir(parents=True,exist_ok=True)
+
+    filename = directory/cid
     with open(filename, "wb") as file:
         file.write(chunk)
 
-
 def load_block(cid):
-    filename = f"storage/blocks/{cid}"
+    storage_dir = os.getenv("IPFS_STORAGE_DIR", "storage")
+    directory = Path(storage_dir)/"blocks"
+
+    filename = directory/cid
     with open(filename, 'rb') as file:
         data = file.read()
     return data
 
 def save_manifest(cid, manifest_bytes):
-    filename = f"storage/manifests/{cid}"
+    storage_dir = os.getenv("IPFS_STORAGE_DIR", "storage")
+    directory = Path(storage_dir)/"manifests"
+    directory.mkdir(parents=True, exist_ok=True)
+
+    filename = directory/cid
     with open(filename,'wb') as file:
         file.write(manifest_bytes)
 
 def load_manifest(cid):
-    filename = f"storage/manifests/{cid}"
+    storage_dir = os.getenv("IPFS_STORAGE_DIR", "storage")
+    directory = Path(storage_dir)/"manifests"
+
+    filename = directory/cid
     with open(filename, 'rb') as file:
         data = file.read()
     return data

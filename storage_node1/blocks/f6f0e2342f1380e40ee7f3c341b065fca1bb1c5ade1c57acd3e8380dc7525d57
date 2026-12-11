@@ -1,0 +1,35 @@
+:
+    vals = retrieve_chunks(cids,blocks)
+    result = b"".join(vals)
+    return result
+    
+def reconstruct_from_manifest(manifest_bytes, blocks):
+    manifest = json.loads(manifest_bytes)
+    cids = manifest['chunks']
+    return reconstruct_file(cids,blocks)
+
+def save_block(cid, chunk):
+    storage_dir = os.getenv("IPFS_STORAGE_DIR", "storage")
+    directory = Path(storage_dir)/ "blocks"
+    directory.mkdir(parents=True,exist_ok=True)
+
+    filename = directory/cid
+    with open(filename, "wb") as file:
+        file.write(chunk)
+
+def load_block(cid):
+    storage_dir = os.getenv("IPFS_STORAGE_DIR", "storage")
+    directory = Path(storage_dir)/"blocks"
+
+    filename = directory/cid
+    with open(filename, 'rb') as file:
+        data = file.read()
+    return data
+
+def save_manifest(cid, manifest_bytes):
+    storage_dir = os.getenv("IPFS_STORAGE_DIR", "storage")
+    directory = Path(storage_dir)/"manifests"
+    directory.mkdir(parents=True, exist_ok=True)
+
+    filename = directory/cid
+    with open(filename,'wb'

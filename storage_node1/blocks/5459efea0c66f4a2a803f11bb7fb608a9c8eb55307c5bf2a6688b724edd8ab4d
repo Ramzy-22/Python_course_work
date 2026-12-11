@@ -1,0 +1,19 @@
+_block(cid, chunk)
+
+# 5. Create the manifest
+manifest_bytes = create_manifest(cids)
+
+# 6. Calculate the manifest CID
+manifest_cid = calculate_cid(manifest_bytes)
+
+# 7. Save the manifest to disk
+save_manifest(manifest_cid, manifest_bytes)
+
+# 8. Reconstruct the file from disk
+reconstructed = reconstruct_from_disk(manifest_cid)
+
+# 9. Compare the original and reconstructed data
+print("Original:", original)
+print("Manifest CID:", manifest_cid)
+print("Reconstructed:", reconstructed)
+print("Match:", original == reconstructed)"""

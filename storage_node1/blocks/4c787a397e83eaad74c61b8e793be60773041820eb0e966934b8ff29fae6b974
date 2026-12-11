@@ -1,0 +1,48 @@
+import hashlib
+import json
+import os
+from pathlib import Path
+
+def split_into_chunks(data, chunk_size):
+    if chunk_size <= 0:
+        raise ValueError("Invalid chunk size")
+    result = []
+    for i in range(0,len(data),chunk_size):
+        result.append(data[i: i+chunk_size])
+    return result
+
+def calculate_cid(chunk):
+    return hashlib.sha256(chunk).hexdigest()
+    
+
+def calculate_cids(chunks):
+    results = []
+    for chunk in chunks:
+        cid = calculate_cid(chunk)
+        results.append(cid)
+    return results
+
+def create_manifest(cids):
+    manifest = {
+        "chunks": cids
+    }
+    json_string = json.dumps(manifest)
+    json_bytes = json_string.encode("utf-8")
+    return json_bytes
+
+def store_chunks(chunks):
+    blocks = {}
+    
+    for chunk in chunks:
+        val = calculate_cid(chunk)
+        blocks[val] = chunk
+
+    return blocks
+
+def retrieve_chunks(cids, blocks):
+    result = []
+    for cid in cids:
+        result.append(blocks[cid])
+    return result
+
+def reconstruct_file(cids, blocks)
