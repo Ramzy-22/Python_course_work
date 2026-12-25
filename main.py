@@ -10,6 +10,11 @@ from coursework1 import split_into_chunks, calculate_cids, save_block, calculate
 from coursework1 import create_manifest, save_manifest, load_manifest
 from coursework1 import reconstruct_from_disk, load_block
 
+class PeerNotConfiguredError(Exception):
+    pass
+
+class CIDMismatchError(Exception):
+    pass
 
 def is_valid_cid(cid):
     if (len(cid) == 64 ) and all(char in "0123456789abcdef" for char in cid):
@@ -20,28 +25,28 @@ def is_valid_cid(cid):
 def fetch_manifest_from_peer(cid):
     peer = os.getenv("IPFS_PEER")
     if not peer:
-         raise ValueError("IPFS PEER was not detected")
+         raise PeerNotConfiguredError("IPFS PEER was not detected")
     url = f"{peer}/manifests/{cid}"
     response = requests.get(url, timeout=5)
     response.raise_for_status()
     data = response.content
     data_cid = calculate_cid(data)
     if data_cid != cid:
-         raise ValueError("Error: Cid mismatch")
+         raise CIDMismatchError("Error: Cid mismatch")
     save_manifest(cid,data)
     return data
 
 def fetch_block_from_peer(cid):
     peer = os.getenv("IPFS_PEER")
     if not peer:
-         raise ValueError("IPFS PEER was not detected")
+         raise PeerNotConfiguredError("IPFS PEER was not detected")
     url = f"{peer}/blocks/{cid}"
     response = requests.get(url, timeout=5)
     response.raise_for_status()
     data = response.content
     data_cid = calculate_cid(data)
     if data_cid != cid:
-         raise ValueError("Error: Cid mismatch")
+         raise CIDMismatchError("Error: Cid mismatch")
     save_block(cid,data)
     return data
 
@@ -71,6 +76,24 @@ async def notify_replica(manifest_cid):
     )
     response.raise_for_status()
     return response.json()
+
+def reconstruct_from_peer(manifest_cid):
+    try: 
+        manifest = json.loads(load_manifest(manifest_cid))
+    except FileNotFoundError:
+        manifest = json.loads(fetch_manifest_from_peer(manifest_cid))
+
+    cids = manifest["chunks"]
+    results = []
+    for cid in cids:
+        try:
+            block = load_block(cid)
+        except FileNotFoundError:
+            block = fetch_block_from_peer(cid)
+        results.append(block)
+    data = b"".join(results)
+    return data
+
 
 app = FastAPI()
 @app.get("/")
@@ -109,7 +132,7 @@ def download_file(cid: str):
               detail="Invalid cid"
          )
     try:
-        data = reconstruct_from_disk(cid)
+        data = reconstruct_from_peer(cid)
 
         response = Response(
             content=data,
@@ -121,6 +144,37 @@ def download_file(cid: str):
             status_code=404,
             detail="File not found"
         )
+    except requests.exceptions.Timeout:
+        raise HTTPException(
+            status_code=504,
+            detail="Peer request timed out"
+        )
+    except requests.exceptions.ConnectionError:
+        raise HTTPException(
+            status_code=502,
+            detail="Peer unavailable"
+        )
+    except requests.exceptions.HTTPError as error:
+        if error.response.status_code == 404:
+            raise HTTPException(
+                status_code=404,
+                detail="Peer cannot find requested data"
+            )
+        else:
+            raise HTTPException(
+                status_code=502,
+                detail="Peer returned an HTTP error"
+            )
+    except CIDMismatchError:
+            raise HTTPException(
+                status_code=502,
+                detail="CID verification failed"
+            )
+    except PeerNotConfiguredError:
+            raise HTTPException(
+                status_code=404,
+                detail="File not found and no peer configured"
+            )
 
 @app.get("/manifests/{cid}")
 def get_manifest(cid: str):
@@ -134,10 +188,44 @@ def get_manifest(cid: str):
         result = Response(content=manifest_bytes, media_type="application/json")
         return result
     except FileNotFoundError:
-        raise HTTPException(
+        try:
+            data = fetch_manifest_from_peer(cid)
+            response = Response(
+            content=data,
+            media_type="application/json"
+            )
+            return response
+        except requests.exceptions.Timeout:
+            raise HTTPException(
+                status_code=504,
+                detail="Peer request timed out"
+            )
+        except requests.exceptions.ConnectionError:
+            raise HTTPException(
+                status_code=502,
+                detail="Peer unavailable"
+            )
+        except requests.exceptions.HTTPError as error:
+            if error.response.status_code == 404:
+                raise HTTPException(
                     status_code=404,
                     detail="Manifest not found"
                 )
+            else:
+                raise HTTPException(
+                    status_code=502,
+                    detail="Peer returned an HTTP error"
+                )
+        except CIDMismatchError:
+            raise HTTPException(
+                status_code=502,
+                detail="Manifest integrity verification failed"
+            )
+        except PeerNotConfiguredError:
+            raise HTTPException(
+                status_code=404,
+                detail="Manifest not found and no peer configured"
+            )
 
 
 
@@ -148,7 +236,6 @@ def get_block(cid: str):
             status_code=400,
             detail="Invalid CID"
         )
-    
     try:
         data = load_block(cid)
         response = Response(
@@ -157,10 +244,45 @@ def get_block(cid: str):
         )
         return response
     except FileNotFoundError:
-        raise HTTPException(
-            status_code=404,
-            detail="Block not found"
-        )
+        try:
+            data = fetch_block_from_peer(cid)
+            response = Response(
+                content=data,
+                media_type="application/octet-stream"
+            )
+            return response
+        except requests.exceptions.Timeout:
+            raise HTTPException(
+                status_code=504,
+                detail="Peer request timed out"
+            )
+        except requests.exceptions.ConnectionError:
+            raise HTTPException(
+                status_code=502,
+                detail="Peer unavailable"
+            )
+        except requests.exceptions.HTTPError as error:
+            if error.response.status_code == 404:
+                raise HTTPException(
+                    status_code=404,
+                    detail="Block not found"
+                )
+            else:
+                raise HTTPException(
+                    status_code=502,
+                    detail="Peer returned an HTTP error"
+                )
+        except CIDMismatchError:
+            raise HTTPException(
+                status_code=502,
+                detail="Block integrity verification failed"
+            )
+        except PeerNotConfiguredError:
+            raise HTTPException(
+                status_code=404,
+                detail="Block not found and no peer configured"
+            )
+
 
 @app.post("/replicate/{cid}")
 def replicate(cid: str):
