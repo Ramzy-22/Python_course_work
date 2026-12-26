@@ -184,12 +184,15 @@ python integration_test.py --local
 
 ### Verification
 
-At the time of this update, all 27 pytest cases and the local HTTP-process
-integration scenario passed using Python 3.12 and the pinned runtime
-dependencies. Earlier manual checks on macOS verified the Docker image,
-volume mounting and data persistence after container removal. The Docker-mode
-integration script is included; its full Compose run requires a Docker-enabled
-environment. The local process test is not a substitute for that Docker run.
+All 27 pytest cases and the local HTTP-process integration scenario passed
+using Python 3.12 and the pinned runtime dependencies. Earlier manual checks
+on macOS verified the Docker image, volume mounting and data persistence
+after container removal.
+
+[GitHub Actions run #1](https://github.com/Ramzy-22/Python_course_work/actions/runs/51940606058)
+completed successfully using Python 3.14, including all 27 pytest cases and the
+Docker Compose integration scenario. The source node was stopped and Node 2
+returned the original files byte-for-byte; replacing Node 2 also preserved the data.
 
 ## Repository structure
 
