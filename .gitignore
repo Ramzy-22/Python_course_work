@@ -8,3 +8,6 @@ storage/
 storage_node1/
 storage_node2/
 test.py
+storage_docker_backup/
+.pytest_cache/
+recovered.bin

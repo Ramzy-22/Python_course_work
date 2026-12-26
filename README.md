@@ -1,185 +1,217 @@
 # Python Coursework — IPFS-inspired Distributed File Storage
 
-**Project status:** Work in progress. This README describes the implementation and manual tests completed as of 25 December 2026. Docker Compose, persistent container storage, a separate uploader service and automated tests are still being developed.
-
-## Overview
-
-This coursework implements a simplified, IPFS-inspired content-addressed file storage system in Python. It divides files into blocks, identifies each block using a SHA-256 hash, and stores an ordered manifest describing how to reconstruct the file. Two FastAPI nodes can exchange data over HTTP, replicate files and recover missing blocks or manifests from a configured peer.
-
-The project is an educational implementation rather than a full implementation of the IPFS protocol. Its CIDs are lowercase SHA-256 hexadecimal strings, not standard IPFS multiformat CIDs.
-
-## Implemented functionality
-
-- Split uploaded files into blocks of up to 1024 bytes.
-- Calculate SHA-256 identifiers for blocks and manifests.
-- Store blocks and manifests on disk using their CIDs as filenames.
-- Reconstruct files by joining blocks in manifest order.
-- Upload and retrieve files, blocks and manifests through a REST API.
-- Configure independent storage directories and peer addresses using environment variables.
-- Automatically notify a replica node after an upload when a replica URL is configured.
-- Retrieve missing data from a peer, verify its hash and cache verified bytes locally.
-- Reconstruct fully cached files even when the peer is offline.
-- Handle invalid CIDs, missing data, connection failures, timeouts and peer integrity failures on retrieval endpoints.
-- Build and run the node inside Docker (single-container startup and storage verified locally).
+A simplified content-addressed file storage system built with Python, FastAPI,
+HTTP replication and Docker Compose. This is an educational implementation;
+its CIDs are lowercase SHA-256 hexadecimal hashes, not standard IPFS multiformat
+CIDs. No external IPFS network or database is required.
 
 ## Architecture
 
 ```mermaid
-flowchart TD
-    C[Client] -->|Upload or download| N1[Node 1]
-    C -->|Download| N2[Node 2]
-    N1 -->|Replication notification| N2
-    N2 -->|Fetch missing manifests or blocks| N1
-    N1 --> S1[(Node 1 storage)]
-    N2 --> S2[(Node 2 storage)]
+flowchart LR
+    Client["Client / Swagger"] --> N1["Node 1 :8000"]
+    Client --> N2["Node 2 :8001"]
+    U["Uploader :8002"] -->|PUT /files| N1
+    N1 <-->|HTTP replication and lookup| N2
+    N1 --> V1[("node1-data")]
+    N2 --> V2[("node2-data")]
 ```
 
-A file upload produces a manifest of the form:
+- **Node 1 and Node 2** run the same FastAPI application in independent
+  containers. Each stores blocks and manifests in its own named Docker volume.
+- **Uploader** generates a PPM image from a seed, then sends it using multipart
+  HTTP. It has its own FastAPI service and Swagger documentation.
+- A file is divided into 1024-byte chunks. Each block is stored under its
+  SHA-256 CID. The manifest contains the ordered list of block CIDs, serialized
+  as JSON bytes; hashing those exact bytes produces the file CID.
+- Uploads synchronously notify the configured replica. A successful response
+  with `replicated: true` means the replica has confirmed all required blocks.
+- Downloads read local data first and request missing or corrupted data from
+  the configured peer. Raw bytes are checked against the CID before caching.
+  Peer-to-peer block and manifest requests use `local_only=true` to avoid
+  circular forwarding when a CID is absent on both nodes.
 
-```json
-{
-  "chunks": ["<block-cid-1>", "<block-cid-2>"]
-}
-```
+## Run with Docker Compose
 
-The manifest is serialized to UTF-8 JSON bytes and hashed to produce the file's manifest CID. The order of block CIDs is preserved. The manifest endpoint returns the original stored bytes so that JSON reserialization does not change its hash.
-
-During retrieval, each node checks local storage first. If data is missing, it requests the data from its configured peer. The received bytes must match the requested SHA-256 CID before they are saved. Reconstruction fails rather than returning a partial file if a required block cannot be obtained. Local reads currently trust stored data; integrity verification covers remotely fetched bytes.
-
-## Project structure
-
-| File | Purpose |
-| --- | --- |
-| `coursework1.py` | Chunking, hashing, manifest serialization, disk storage and local reconstruction |
-| `main.py` | FastAPI endpoints, peer retrieval, replication, reconstruction and error handling |
-| `peer_test.py`, `peer_test2.py` | Manual peer communication and integrity experiments |
-| `verify_replication.py` | Byte-for-byte comparison of original stored data and a downloaded replica |
-| `Dockerfile` | Node image build instructions (implemented and tested locally; to be committed if not yet present) |
-| `requirements.txt` | Runtime dependencies (prepared locally; to be committed if not yet present) |
-
-## Running locally
-
-Python 3.14 was used during development. The main external dependencies are FastAPI, Uvicorn, Requests and python-multipart.
+Install Docker Desktop (or Docker Engine with the Compose plugin) and start it.
 
 ```bash
 git clone https://github.com/Ramzy-22/Python_course_work.git
 cd Python_course_work
-python3 -m venv .venv
-source .venv/bin/activate
+docker compose up -d --build --wait
+docker compose ps
 ```
 
-If `requirements.txt` is present, install it:
+If ports 8000–8002 are already occupied by earlier manual containers or local
+servers, stop those first, or choose alternate ports using the environment
+variables `NODE1_PORT`, `NODE2_PORT`, and `UPLOADER_PORT`.
+
+| Service | Host address / Swagger | Internal address |
+|---|---|---|
+| Node 1 | http://127.0.0.1:8000/docs | http://node1:8000 |
+| Node 2 | http://127.0.0.1:8001/docs | http://node2:8000 |
+| Uploader | http://127.0.0.1:8002/docs | http://uploader:8000 |
+
+All services use the default Compose network. Published ports are bound to
+localhost; containers communicate using their service names and internal port 8000.
 
 ```bash
-python -m pip install -r requirements.txt
+docker compose logs -f
+docker compose down
 ```
 
-Otherwise, install the runtime dependencies directly:
+Named volumes survive `docker compose down` and container replacement.
+**Do not run `docker compose down -v` on your normal project unless you
+intend to erase its stored data.** The Compose volumes are independent of
+the earlier manually created Docker volumes.
+
+## Example usage
+
+Upload a local file:
 
 ```bash
-python -m pip install fastapi==0.165.0 uvicorn==0.55.0 requests==2.34.2 python-multipart==0.0.34
+printf 'Hello from the IPFS coursework' > example.bin
+curl --fail -X PUT -F 'file=@example.bin' http://127.0.0.1:8000/files
 ```
 
-Start two separate processes from the project directory (activate the virtual environment in both terminals).
-
-**Node 1 (port 8000):**
-
-```bash
-IPFS_STORAGE_DIR=storage_node1 IPFS_PEER="" IPFS_REPLICA_URL=http://127.0.0.1:8001 python -m uvicorn main:app --host 127.0.0.1 --port 8000
-```
-
-**Node 2 (port 8001):**
+Copy the value of the returned `cid` (the manifest CID), then retrieve the
+same file from Node 2:
 
 ```bash
-IPFS_STORAGE_DIR=storage_node2 IPFS_PEER=http://127.0.0.1:8000 IPFS_REPLICA_URL="" python -m uvicorn main:app --host 127.0.0.1 --port 8001
-```
-
-Start both nodes before uploading to Node 1. This one-way configuration avoids circular peer requests for missing data. For a standalone node, leave both peer-related variables empty.
-
-Swagger UI: [Node 1](http://127.0.0.1:8000/docs) and [Node 2](http://127.0.0.1:8001/docs).
-
-### Configuration
-
-| Variable | Meaning |
-| --- | --- |
-| `IPFS_STORAGE_DIR` | Root storage directory (default: `storage`) |
-| `IPFS_PEER` | Base URL of the peer used to retrieve missing data (optional) |
-| `IPFS_REPLICA_URL` | Base URL of the node notified after an upload (optional) |
-
-## REST API
-
-| Method | Endpoint | Purpose |
-| --- | --- | --- |
-| GET | `/` | Check that the node is running |
-| PUT | `/files` | Upload a file as multipart form data using field `file` |
-| GET | `/files/{cid}` | Download a reconstructed file using its manifest CID |
-| GET | `/manifests/{cid}` | Retrieve the original JSON manifest bytes |
-| GET | `/blocks/{cid}` | Retrieve individual block bytes |
-| POST | `/replicate/{cid}` | Retrieve a manifest and all its blocks from the configured peer |
-
-Example upload (replace `example.bin` with a local file):
-
-```bash
-curl -X PUT -F 'file=@example.bin' http://127.0.0.1:8000/files
-```
-
-The response contains the filename, size, chunk count, block CIDs (`cids`) and manifest CID (`cid`). Use the manifest CID to download the reconstructed file:
-
-```bash
-curl --fail -o recovered.bin http://127.0.0.1:8001/files/YOUR_MANIFEST_CID
+CID=replace_with_returned_manifest_cid
+curl --fail -o recovered.bin "http://127.0.0.1:8001/files/$CID"
 cmp example.bin recovered.bin
 ```
 
-### Retrieval error handling
-
-| Status | Meaning |
-| --- | --- |
-| 400 | Invalid CID format |
-| 404 | Requested data is missing and cannot be found through the configured retrieval path |
-| 502 | Peer connection failed, peer returned another HTTP error, or fetched data failed CID verification |
-| 504 | Peer request timed out |
-
-Custom exceptions distinguish an unconfigured peer (`PeerNotConfiguredError`) from a hash mismatch (`CIDMismatchError`). The full error mapping currently applies to the retrieval endpoints; upload and replication failure handling can be improved.
-
-## Docker (current development stage)
-
-A single node image has been built and started successfully on macOS with Apple Silicon. Once the locally prepared Dockerfile and requirements file are present in the checkout, the following commands reproduce the single-node setup:
+To use the separate uploader service instead:
 
 ```bash
-docker build -t ipfs-node:1.0 .
-docker run --name ipfs-node1 -p 127.0.0.1:8000:8000 -e IPFS_STORAGE_DIR=storage -d ipfs-node:1.0
-docker logs ipfs-node1
+curl --fail -X POST 'http://127.0.0.1:8002/generate?width=48&height=32&seed=123'
 ```
 
-Stop any local server already using port 8000 before running the container. Access the API at `http://127.0.0.1:8000/docs`.
+The service creates its own P6 PPM image (binary RGB), uploads it, and returns
+the manifest CID, file size, seed and SHA-256 of the entire original image.
+The seed is optional; when omitted, it is generated automatically. Download
+the returned CID from either node, saving it as `generated.ppm`.
 
-At this stage, the container's writable filesystem is used for storage. Stopping and restarting the same container preserves its data, but removing the container can discard it. Separate named volumes and a multi-container Docker Compose configuration are the next deployment tasks.
+## API
 
-## Manual testing results
+| Method | Node endpoint | Purpose |
+|---|---|---|
+| GET | / or /health | Check service availability |
+| PUT | /files | Upload multipart field `file`; returns manifest CID and replication status |
+| GET | /files/{cid} | Reconstruct and download a complete file |
+| GET | /manifests/{cid} | Return original JSON manifest bytes |
+| GET | /blocks/{cid} | Return one binary block |
+| POST | /replicate/{cid} | Retrieve and cache the manifest and all its blocks from the peer |
 
-The following scenarios were exercised during development using two local FastAPI nodes, with a temporary slow HTTP server for the timeout tests:
+The uploader has `GET /health` and `POST /generate` (optional width, height,
+seed). Both services expose Swagger at `/docs` and OpenAPI at `/openapi.json`.
 
-| Scenario | Observed result |
-| --- | --- |
-| Invalid CID | 400 |
-| Missing data without a configured peer | 404 |
-| Data missing from both nodes | 404 |
-| Missing data with peer offline | 502 |
-| Missing block recovered from an online peer | 200; recovered block matched its backup |
-| Fully cached file retrieved with peer offline | 200 |
-| Deliberately corrupted block returned by peer | 502; rejected block not written to receiving node |
-| Peer delayed beyond request timeout | 504 |
+A manifest is serialized in the form:
 
-Replication tests also returned byte-for-byte identical data for files of 3,599, 248,785 and 661,318 bytes. A Docker image was successfully built, its FastAPI server started, and generated block and manifest files were inspected inside the running container.
+```json
+{"chunks": ["<block-cid-1>", "<block-cid-2>"]}
+```
 
-These are manual development checks, not a complete automated or production test suite.
+The actual CIDs must contain exactly 64 lowercase hexadecimal characters.
+The original manifest bytes are returned unchanged; reserializing JSON could
+change its CID. Identical chunks are stored under the same name.
 
-## Remaining work
+| Status | Meaning |
+|---|---|
+| 400 | Invalid CID |
+| 404 | Requested data unavailable locally and from the configured peer |
+| 502 | Peer unavailable, peer HTTP error or integrity verification failure |
+| 504 | Peer request timed out |
 
-- [ ] Mount independent persistent Docker volumes and test container replacement.
-- [ ] Configure and test multi-node Docker Compose deployment.
-- [ ] Implement the separate uploader service.
-- [ ] Add automated tests, including negative cases.
-- [ ] Complete final documentation and verification against coursework requirements.
+If upload replication fails, the original remains saved locally and the HTTP
+error includes its CID. Re-uploading the same bytes retries replication.
+A download will not return a partial file if a required block is unavailable.
 
-The current application is intended for a trusted local coursework environment. Authentication, general peer discovery, circular request prevention in arbitrary peer topologies, and production-scale storage and security are outside the current tested implementation.
+## Configuration
+
+| Variable | Description |
+|---|---|
+| IPFS_STORAGE_DIR | Directory for blocks and manifests (default `storage`) |
+| IPFS_PEER | Address used to retrieve missing data (optional) |
+| IPFS_REPLICA_URL | Address notified after an upload (optional) |
+| IPFS_NODE_URL | Node used by the uploader (default `http://127.0.0.1:8000`) |
+
+## Tests
+
+Use Python 3.14 as in the Docker image (the runtime was also tested on 3.12).
+From the repository root:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements-dev.txt
+python -m pytest -q
+```
+
+On Windows PowerShell, activate with ` .\.venv\Scripts\Activate.ps1 `.
+
+The tests cover chunk boundaries, invalid chunk sizes, SHA-256, ordered
+reconstruction, empty files, duplicate blocks, disk persistence, API responses,
+peer fetches, bad data, timeouts, replication errors and uploader behavior.
+
+### Required Docker integration test (one command)
+
+Start Docker and run:
+
+```bash
+python integration_test.py
+```
+
+The script uses a unique temporary Compose project, dynamically allocated
+localhost ports and isolated volumes. It:
+
+1. Starts both nodes and uploader, and checks their Swagger endpoints.
+2. Uploads a random 3,599-byte file to Node 1, verifying replica acknowledgement.
+3. Generates and uploads an image using the uploader service.
+4. Checks that an unknown CID returns 404 rather than looping.
+5. Stops Node 1 using `docker stop` and downloads both files from Node 2
+   without previously downloading them from that node.
+6. Compares every byte, replaces Node 2, and verifies that the file survives.
+7. Removes only its own temporary containers and volumes, including on failure.
+
+For an equivalent real HTTP-process test without Docker:
+
+```bash
+python integration_test.py --local
+```
+
+### Verification
+
+At the time of this update, all 27 pytest cases and the local HTTP-process
+integration scenario passed using Python 3.12 and the pinned runtime
+dependencies. Earlier manual checks on macOS verified the Docker image,
+volume mounting and data persistence after container removal. The Docker-mode
+integration script is included; its full Compose run requires a Docker-enabled
+environment. The local process test is not a substitute for that Docker run.
+
+## Repository structure
+
+| File | Purpose |
+|---|---|
+| coursework1.py | Original chunking, hashing, manifest and disk storage functions |
+| main.py | Node API, verified peer retrieval, reconstruction and replication |
+| uploader.py | Image generator and uploader API |
+| Dockerfile, compose.yaml | Reproducible three-container deployment |
+| requirements.txt, requirements-dev.txt | Runtime and testing dependencies |
+| test_coursework.py, test_api.py | Automated pytest suite |
+| integration_test.py | Isolated Docker and local HTTP integration scenarios |
+| peer_test.py, peer_test2.py, verify_replication.py | Earlier manual experiments |
+
+## Scope and limitations
+
+This implementation covers the required file-based coursework up to the test
+stage. PostgreSQL and automatic discovery of newly joining replicas are optional
+extensions and are not implemented. Peers are explicitly configured. The
+application is for a trusted local environment, not a production IPFS service;
+it buffers files in memory and has no authentication or background retry queue.
+
+The foundational storage and peer replication code was developed by the student
+during the coursework. AI assistance was used for the final deployment,
+uploader, test suite, API robustness improvements and documentation.

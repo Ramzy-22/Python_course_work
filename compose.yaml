@@ -1,0 +1,54 @@
+services:
+  node1:
+    build: .
+    ports:
+      - "127.0.0.1:${NODE1_PORT:-8000}:8000"
+    environment:
+      IPFS_STORAGE_DIR: /app/storage
+      IPFS_PEER: http://node2:8000
+      IPFS_REPLICA_URL: http://node2:8000
+    volumes:
+      - node1-data:/app/storage
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  node2:
+    build: .
+    ports:
+      - "127.0.0.1:${NODE2_PORT:-8001}:8000"
+    environment:
+      IPFS_STORAGE_DIR: /app/storage
+      IPFS_PEER: http://node1:8000
+      IPFS_REPLICA_URL: http://node1:8000
+    volumes:
+      - node2-data:/app/storage
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  uploader:
+    build: .
+    command: ["uvicorn", "uploader:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports:
+      - "127.0.0.1:${UPLOADER_PORT:-8002}:8000"
+    environment:
+      IPFS_NODE_URL: http://node1:8000
+    depends_on:
+      node1:
+        condition: service_healthy
+      node2:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  node1-data:
+  node2-data:
